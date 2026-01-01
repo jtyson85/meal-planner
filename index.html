@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mise en Place - Meal Planner</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Source+Sans+3:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Source Sans 3', sans-serif; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const MEALS = ['Breakfast', 'Lunch', 'Dinner'];
+
+    const DEFAULT_TAGS = [
+      { id: 'quick', name: 'Quick Meal', icon: '⚡', color: '#e67e22' },
+      { id: 'leftovers', name: 'Makes Leftovers', icon: '📦', color: '#3498db' },
+      { id: 'mealprep', name: 'Meal Prep', icon: '🥡', color: '#9b59b6' },
+      { id: 'kidfriendly', name: 'Kid Friendly', icon: '👶', color: '#e91e63' },
+      { id: 'healthy', name: 'Healthy', icon: '🥗', color: '#27ae60' },
+      { id: 'comfort', name: 'Comfort Food', icon: '🍲', color: '#8b4513' },
+      { id: 'datenight', name: 'Date Night', icon: '🕯️', color: '#c0392b' },
+      { id: 'budget', name: 'Budget Friendly', icon: '💰', color: '#16a085' },
+    ];
+
+    // localStorage helper functions
+    const storage = {
+      get: (key) => {
+        try {
+          const item = localStorage.getItem(`mealplanner_${key}`);
+          return item ? JSON.parse(item) : null;
+        } catch (e) { return null; }
+      },
+      set: (key, value) => {
+        try {
+          localStorage.setItem(`mealplanner_${key}`, JSON.stringify(value));
+        } catch (e) { console.error('Storage error:', e); }
+      }
+    };
+
+    function RecipePlanner() {
+      const [recipes, setRecipes] = useState([]);
+      const [mealPlan, setMealPlan] = useState({});
+      const [customTags, setCustomTags] = useState([]);
+      const [activeTab, setActiveTab] = useState('recipes');
+      const [showAddRecipe, setShowAddRecipe] = useState(false);
+      const [editingRecipe, setEditingRecipe] = useState(null);
+      const [selectedSlot, setSelectedSlot] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [showAddTag, setShowAddTag] = useState(false);
+      const [viewingRecipe, setViewingRecipe] = useState(null);
+      
+      const [searchQuery, setSearchQuery] = useState('');
+      const [filterCategory, setFilterCategory] = useState('All');
+      const [filterTags, setFilterTags] = useState([]);
+      const [slotFilterTags, setSlotFilterTags] = useState([]);
+      
+      const [newTag, setNewTag] = useState({ name: '', icon: '🏷️', color: '#8b4513' });
+      const [newRecipe, setNewRecipe] = useState({
+        name: '', category: 'Dinner', prepTime: '', servings: '', ingredients: '', instructions: '', tags: []
+      });
+      const [importUrl, setImportUrl] = useState('');
+      const [importing, setImporting] = useState(false);
+      const [importError, setImportError] = useState('');
+
+      const allTags = [...DEFAULT_TAGS, ...customTags];
+
+      useEffect(() => {
+        const loadedRecipes = storage.get('recipes') || [];
+        const loadedMealPlan = storage.get('mealPlan') || {};
+        const loadedTags = storage.get('customTags') || [];
+        setRecipes(loadedRecipes);
+        setMealPlan(loadedMealPlan);
+        setCustomTags(loadedTags);
+        setLoading(false);
+      }, []);
+
+      const saveRecipes = (newRecipes) => {
+        setRecipes(newRecipes);
+        storage.set('recipes', newRecipes);
+      };
+
+      const saveMealPlan = (newPlan) => {
+        setMealPlan(newPlan);
+        storage.set('mealPlan', newPlan);
+      };
+
+      const saveCustomTags = (newTags) => {
+        setCustomTags(newTags);
+        storage.set('customTags', newTags);
+      };
+
+      const handleAddTag = () => {
+        if (!newTag.name.trim()) return;
+        const tag = { ...newTag, id: `custom_${Date.now()}` };
+        saveCustomTags([...customTags, tag]);
+        setNewTag({ name: '', icon: '🏷️', color: '#8b4513' });
+        setShowAddTag(false);
+      };
+
+      const handleDeleteTag = (tagId) => {
+        saveCustomTags(customTags.filter(t => t.id !== tagId));
+        const updated = recipes.map(r => ({ ...r, tags: (r.tags || []).filter(t => t !== tagId) }));
+        saveRecipes(updated);
+      };
+
+      const handleAddRecipe = () => {
+        if (!newRecipe.name.trim()) return;
+        const recipe = {
+          ...newRecipe, id: Date.now(),
+          ingredients: newRecipe.ingredients.split('\n').filter(i => i.trim()),
+          instructions: newRecipe.instructions.split('\n').filter(i => i.trim())
+        };
+        saveRecipes([...recipes, recipe]);
+        setNewRecipe({ name: '', category: 'Dinner', prepTime: '', servings: '', ingredients: '', instructions: '', tags: [] });
+        setImportUrl('');
+        setImportError('');
+        setShowAddRecipe(false);
+      };
+
+      const importRecipeFromUrl = async () => {
+        if (!importUrl.trim()) return;
+        setImporting(true);
+        setImportError('');
+        
+        try {
+          // Fetch page via CORS proxy
+          const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(importUrl)}`;
+          const response = await fetch(proxyUrl);
+          if (!response.ok) throw new Error('Failed to fetch page');
+          const html = await response.text();
+          
+          // First try to find JSON-LD structured data (most recipe sites have this)
+          let recipeData = null;
+          const jsonLdMatch = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/gi);
+          if (jsonLdMatch) {
+            for (const match of jsonLdMatch) {
+              try {
+                const jsonStr = match.replace(/<script type="application\/ld\+json">/i, '').replace(/<\/script>/i, '');
+                const data = JSON.parse(jsonStr);
+                const findRecipe = (obj) => {
+                  if (!obj) return null;
+                  if (obj['@type'] === 'Recipe' || (Array.isArray(obj['@type']) && obj['@type'].includes('Recipe'))) return obj;
+                  if (Array.isArray(obj)) {
+                    for (const item of obj) {
+                      const found = findRecipe(item);
+                      if (found) return found;
+                    }
+                  }
+                  if (obj['@graph']) return findRecipe(obj['@graph']);
+                  return null;
+                };
+                recipeData = findRecipe(data);
+                if (recipeData) break;
+              } catch (e) { /* continue */ }
+            }
+          }
+          
+          if (recipeData) {
+            // Parse structured data
+            const name = recipeData.name || '';
+            const prepTime = recipeData.totalTime || recipeData.prepTime || '';
+            const servings = recipeData.recipeYield ? String(recipeData.recipeYield).replace(/[^0-9-]/g, '') : '';
+            
+            let ingredients = [];
+            if (recipeData.recipeIngredient) {
+              ingredients = Array.isArray(recipeData.recipeIngredient) 
+                ? recipeData.recipeIngredient 
+                : [recipeData.recipeIngredient];
+            }
+            
+            let instructions = [];
+            if (recipeData.recipeInstructions) {
+              if (Array.isArray(recipeData.recipeInstructions)) {
+                instructions = recipeData.recipeInstructions.map(step => 
+                  typeof step === 'string' ? step : (step.text || step.name || '')
+                ).filter(s => s);
+              } else if (typeof recipeData.recipeInstructions === 'string') {
+                instructions = recipeData.recipeInstructions.split(/\n+/).filter(s => s.trim());
+              }
+            }
+            
+            // Parse prep time from ISO 8601 duration
+            let prepTimeStr = '';
+            if (prepTime) {
+              const match = prepTime.match(/PT(?:(\d+)H)?(?:(\d+)M)?/);
+              if (match) {
+                const hours = match[1] ? parseInt(match[1]) : 0;
+                const mins = match[2] ? parseInt(match[2]) : 0;
+                if (hours && mins) prepTimeStr = `${hours}h ${mins}m`;
+                else if (hours) prepTimeStr = `${hours} hour${hours > 1 ? 's' : ''}`;
+                else if (mins) prepTimeStr = `${mins} mins`;
+              } else {
+                prepTimeStr = prepTime;
+              }
+            }
+            
+            // Determine category based on keywords
+            let category = 'Dinner';
+            const nameLC = name.toLowerCase();
+            if (nameLC.includes('breakfast') || nameLC.includes('pancake') || nameLC.includes('waffle') || nameLC.includes('omelette')) category = 'Breakfast';
+            else if (nameLC.includes('salad') || nameLC.includes('sandwich') || nameLC.includes('soup')) category = 'Lunch';
+            else if (nameLC.includes('cookie') || nameLC.includes('cake') || nameLC.includes('dessert') || nameLC.includes('brownie') || nameLC.includes('pie')) category = 'Dessert';
+            else if (nameLC.includes('snack') || nameLC.includes('dip') || nameLC.includes('appetizer')) category = 'Snack';
+            
+            setNewRecipe({
+              ...newRecipe,
+              name,
+              category,
+              prepTime: prepTimeStr,
+              servings,
+              ingredients: ingredients.join('\n'),
+              instructions: instructions.join('\n')
+            });
+            setImportUrl('');
+          } else {
+            // Fall back to Claude API for parsing
+            const truncatedHtml = html.substring(0, 15000);
+            const aiResponse = await fetch("https://api.anthropic.com/v1/messages", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                model: "claude-sonnet-4-20250514",
+                max_tokens: 1000,
+                messages: [{
+                  role: "user",
+                  content: `Extract the recipe from this HTML. Return ONLY valid JSON with this exact format, no other text:
+{"name":"Recipe Name","prepTime":"30 mins","servings":"4","ingredients":["ingredient 1","ingredient 2"],"instructions":["step 1","step 2"],"category":"Dinner"}
+
+Category should be one of: Breakfast, Lunch, Dinner, Snack, Dessert
+
+HTML:
+${truncatedHtml}`
+                }]
+              })
+            });
+            
+            const aiData = await aiResponse.json();
+            const content = aiData.content?.[0]?.text || '';
+            const jsonMatch = content.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+              const parsed = JSON.parse(jsonMatch[0]);
+              setNewRecipe({
+                ...newRecipe,
+                name: parsed.name || '',
+                category: parsed.category || 'Dinner',
+                prepTime: parsed.prepTime || '',
+                servings: parsed.servings || '',
+                ingredients: Array.isArray(parsed.ingredients) ? parsed.ingredients.join('\n') : '',
+                instructions: Array.isArray(parsed.instructions) ? parsed.instructions.join('\n') : ''
+              });
+              setImportUrl('');
+            } else {
+              throw new Error('Could not parse recipe from page');
+            }
+          }
+        } catch (err) {
+          console.error('Import error:', err);
+          setImportError('Could not import recipe. Try pasting the details manually.');
+        } finally {
+          setImporting(false);
+        }
+      };
+
+      const handleUpdateRecipe = () => {
+        const updated = recipes.map(r => r.id === editingRecipe.id ? {
+          ...editingRecipe,
+          ingredients: typeof editingRecipe.ingredients === 'string' ? editingRecipe.ingredients.split('\n').filter(i => i.trim()) : editingRecipe.ingredients,
+          instructions: typeof editingRecipe.instructions === 'string' ? editingRecipe.instructions.split('\n').filter(i => i.trim()) : editingRecipe.instructions
+        } : r);
+        saveRecipes(updated);
+        setEditingRecipe(null);
+      };
+
+      const handleDeleteRecipe = (id) => {
+        saveRecipes(recipes.filter(r => r.id !== id));
+        const newPlan = { ...mealPlan };
+        Object.keys(newPlan).forEach(key => { if (newPlan[key] === id) delete newPlan[key]; });
+        saveMealPlan(newPlan);
+      };
+
+      const assignToSlot = (recipeId) => {
+        if (!selectedSlot) return;
+        saveMealPlan({ ...mealPlan, [selectedSlot]: recipeId });
+        setSelectedSlot(null);
+        setSlotFilterTags([]);
+      };
+
+      const removeFromSlot = (slotKey) => {
+        const newPlan = { ...mealPlan };
+        delete newPlan[slotKey];
+        saveMealPlan(newPlan);
+      };
+
+      const clearWeek = () => saveMealPlan({});
+
+      const toggleTag = (tagId, currentTags, setTags) => {
+        setTags(currentTags.includes(tagId) ? currentTags.filter(t => t !== tagId) : [...currentTags, tagId]);
+      };
+
+      const toggleRecipeTag = (tagId) => {
+        const current = newRecipe.tags || [];
+        setNewRecipe({ ...newRecipe, tags: current.includes(tagId) ? current.filter(t => t !== tagId) : [...current, tagId] });
+      };
+
+      const toggleEditRecipeTag = (tagId) => {
+        const current = editingRecipe.tags || [];
+        setEditingRecipe({ ...editingRecipe, tags: current.includes(tagId) ? current.filter(t => t !== tagId) : [...current, tagId] });
+      };
+
+      const getFilteredRecipes = () => {
+        return recipes.filter(recipe => {
+          const matchesSearch = !searchQuery || recipe.name.toLowerCase().includes(searchQuery.toLowerCase()) || recipe.ingredients.some(i => i.toLowerCase().includes(searchQuery.toLowerCase()));
+          const matchesCategory = filterCategory === 'All' || recipe.category === filterCategory;
+          const matchesTags = filterTags.length === 0 || filterTags.every(tagId => (recipe.tags || []).includes(tagId));
+          return matchesSearch && matchesCategory && matchesTags;
+        });
+      };
+
+      const getSlotFilteredRecipes = () => {
+        return recipes.filter(recipe => slotFilterTags.length === 0 || slotFilterTags.every(tagId => (recipe.tags || []).includes(tagId)));
+      };
+
+      const getShoppingList = () => {
+        const ingredients = {};
+        Object.values(mealPlan).forEach(recipeId => {
+          const recipe = recipes.find(r => r.id === recipeId);
+          if (recipe) recipe.ingredients.forEach(ing => {
+            const key = ing.toLowerCase().trim();
+            ingredients[key] = (ingredients[key] || 0) + 1;
+          });
+        });
+        return Object.entries(ingredients).sort((a, b) => a[0].localeCompare(b[0]));
+      };
+
+      const getRecipeById = (id) => recipes.find(r => r.id === id);
+      const getTagById = (id) => allTags.find(t => t.id === id);
+      const categories = ['All', ...new Set(recipes.map(r => r.category))];
+
+      if (loading) {
+        return (
+          <div style={styles.loadingContainer}>
+            <div style={styles.loadingSpinner}></div>
+            <p style={styles.loadingText}>Loading your recipes...</p>
+          </div>
+        );
+      }
+
+      return (
+        <div style={styles.container}>
+          <header style={styles.header}>
+            <div style={styles.headerContent}>
+              <div style={styles.logoArea}>
+                <span style={styles.logoIcon}>🍳</span>
+                <h1 style={styles.title}>Mise en Place</h1>
+              </div>
+              <p style={styles.subtitle}>Your weekly meal companion</p>
+            </div>
+          </header>
+
+          <nav style={styles.nav}>
+            {[
+              { id: 'recipes', label: 'Recipes', icon: '📖' },
+              { id: 'planner', label: 'Meal Plan', icon: '📅' },
+              { id: 'shopping', label: 'Shopping List', icon: '🛒' },
+              { id: 'tags', label: 'Meal Criteria', icon: '🏷️' }
+            ].map(tab => (
+              <button key={tab.id} onClick={() => setActiveTab(tab.id)}
+                style={{ ...styles.navButton, ...(activeTab === tab.id ? styles.navButtonActive : {}) }}>
+                <span style={styles.navIcon}>{tab.icon}</span>
+                <span style={styles.navLabel}>{tab.label}</span>
+              </button>
+            ))}
+          </nav>
+
+          <main style={styles.main}>
+            {activeTab === 'recipes' && (
+              <div>
+                <div style={styles.sectionHeader}>
+                  <h2 style={styles.sectionTitle}>Your Recipes</h2>
+                  <button onClick={() => { setShowAddRecipe(true); setImportUrl(''); setImportError(''); }} style={styles.addButton}>+ Add Recipe</button>
+                </div>
+
+                <div style={styles.filterBar}>
+                  <div style={styles.searchBox}>
+                    <span style={styles.searchIcon}>🔍</span>
+                    <input type="text" placeholder="Search recipes or ingredients..." value={searchQuery}
+                      onChange={e => setSearchQuery(e.target.value)} style={styles.searchInput} />
+                    {searchQuery && <button onClick={() => setSearchQuery('')} style={styles.clearSearch}>×</button>}
+                  </div>
+                  <select value={filterCategory} onChange={e => setFilterCategory(e.target.value)} style={styles.filterSelect}>
+                    {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+                  </select>
+                </div>
+
+                <div style={styles.tagFilterSection}>
+                  <span style={styles.tagFilterLabel}>Filter by criteria:</span>
+                  <div style={styles.tagPills}>
+                    {allTags.map(tag => (
+                      <button key={tag.id} onClick={() => toggleTag(tag.id, filterTags, setFilterTags)}
+                        style={{ ...styles.tagPill, background: filterTags.includes(tag.id) ? tag.color : 'transparent',
+                          color: filterTags.includes(tag.id) ? '#fff' : tag.color, borderColor: tag.color }}>
+                        <span>{tag.icon}</span> {tag.name}
+                      </button>
+                    ))}
+                  </div>
+                  {(filterTags.length > 0 || searchQuery || filterCategory !== 'All') && (
+                    <button onClick={() => { setFilterTags([]); setSearchQuery(''); setFilterCategory('All'); }} style={styles.clearFilters}>
+                      Clear all filters
+                    </button>
+                  )}
+                </div>
+
+                <div style={styles.resultsInfo}>Showing {getFilteredRecipes().length} of {recipes.length} recipes</div>
+
+                {getFilteredRecipes().length === 0 ? (
+                  <div style={styles.emptyState}>
+                    <span style={styles.emptyIcon}>{recipes.length === 0 ? '📝' : '🔍'}</span>
+                    <h3 style={styles.emptyTitle}>{recipes.length === 0 ? 'No recipes yet' : 'No matching recipes'}</h3>
+                    <p style={styles.emptyText}>{recipes.length === 0 ? 'Start building your collection!' : 'Try adjusting your filters'}</p>
+                  </div>
+                ) : (
+                  <div style={styles.recipeGrid}>
+                    {getFilteredRecipes().map(recipe => (
+                      <div key={recipe.id} style={styles.recipeCard} onClick={() => setViewingRecipe(recipe)}>
+                        <div style={styles.recipeCardHeader}>
+                          <span style={styles.categoryBadge}>{recipe.category}</span>
+                          <div style={styles.recipeActions} onClick={e => e.stopPropagation()}>
+                            <button onClick={() => setEditingRecipe({ ...recipe, ingredients: recipe.ingredients.join('\n'), instructions: recipe.instructions.join('\n') })} style={styles.iconButton}>✏️</button>
+                            <button onClick={() => handleDeleteRecipe(recipe.id)} style={styles.iconButton}>🗑️</button>
+                          </div>
+                        </div>
+                        <h3 style={styles.recipeName}>{recipe.name}</h3>
+                        <div style={styles.recipeMeta}>
+                          {recipe.prepTime && <span style={styles.metaItem}>⏱️ {recipe.prepTime}</span>}
+                          {recipe.servings && <span style={styles.metaItem}>👥 {recipe.servings}</span>}
+                        </div>
+                        {recipe.tags && recipe.tags.length > 0 && (
+                          <div style={styles.recipeTagsPreview}>
+                            {recipe.tags.slice(0, 3).map(tagId => {
+                              const tag = getTagById(tagId);
+                              return tag ? <span key={tagId} style={{...styles.miniTag, background: tag.color}}>{tag.icon}</span> : null;
+                            })}
+                            {recipe.tags.length > 3 && <span style={styles.moreTagsCount}>+{recipe.tags.length - 3}</span>}
+                          </div>
+                        )}
+                        <div style={styles.recipePreview}>
+                          <strong style={styles.previewLabel}>Ingredients:</strong>
+                          <ul style={styles.ingredientPreview}>
+                            {recipe.ingredients.slice(0, 3).map((ing, i) => <li key={i}>{ing}</li>)}
+                            {recipe.ingredients.length > 3 && <li style={styles.moreItems}>+{recipe.ingredients.length - 3} more</li>}
+                          </ul>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'planner' && (
+              <div>
+                <div style={styles.sectionHeader}>
+                  <h2 style={styles.sectionTitle}>Weekly Meal Plan</h2>
+                  <button onClick={clearWeek} style={styles.clearButton}>Clear Week</button>
+                </div>
+
+                {selectedSlot && (
+                  <div style={styles.slotSelector}>
+                    <div style={styles.selectorHeader}>
+                      <h3 style={styles.selectorTitle}>Select recipe for {selectedSlot.replace('-', ' ')}</h3>
+                      <button onClick={() => { setSelectedSlot(null); setSlotFilterTags([]); }} style={styles.closeButton}>×</button>
+                    </div>
+                    <div style={styles.slotTagFilter}>
+                      <span style={styles.slotTagLabel}>Filter by:</span>
+                      <div style={styles.slotTagPills}>
+                        {allTags.map(tag => (
+                          <button key={tag.id} onClick={() => toggleTag(tag.id, slotFilterTags, setSlotFilterTags)}
+                            style={{ ...styles.smallTagPill, background: slotFilterTags.includes(tag.id) ? tag.color : 'transparent',
+                              color: slotFilterTags.includes(tag.id) ? '#fff' : tag.color, borderColor: tag.color }}>
+                            {tag.icon} {tag.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div style={styles.selectorGrid}>
+                      {getSlotFilteredRecipes().length === 0 ? (
+                        <p style={styles.noRecipes}>{recipes.length === 0 ? 'Add some recipes first!' : 'No recipes match criteria'}</p>
+                      ) : getSlotFilteredRecipes().map(recipe => (
+                        <button key={recipe.id} onClick={() => assignToSlot(recipe.id)} style={styles.selectorItem}>
+                          <span style={styles.selectorCategory}>{recipe.category}</span>
+                          <span style={styles.selectorName}>{recipe.name}</span>
+                          {recipe.tags && recipe.tags.length > 0 && (
+                            <div style={styles.selectorTags}>
+                              {recipe.tags.slice(0, 2).map(tagId => {
+                                const tag = getTagById(tagId);
+                                return tag ? <span key={tagId} style={{...styles.tinyTag, background: tag.color}}>{tag.icon}</span> : null;
+                              })}
+                            </div>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div style={styles.weekGrid}>
+                  {DAYS.map(day => (
+                    <div key={day} style={styles.dayColumn}>
+                      <h3 style={styles.dayHeader}>{day}</h3>
+                      {MEALS.map(meal => {
+                        const slotKey = `${day}-${meal}`;
+                        const assignedRecipe = getRecipeById(mealPlan[slotKey]);
+                        return (
+                          <div key={meal} style={styles.mealSlot}>
+                            <span style={styles.mealLabel}>{meal}</span>
+                            {assignedRecipe ? (
+                              <div style={styles.assignedMeal}>
+                                <div style={styles.assignedContent}>
+                                  <span style={styles.assignedName}>{assignedRecipe.name}</span>
+                                  {assignedRecipe.tags && assignedRecipe.tags.length > 0 && (
+                                    <div style={styles.assignedTags}>
+                                      {assignedRecipe.tags.slice(0, 2).map(tagId => {
+                                        const tag = getTagById(tagId);
+                                        return tag ? <span key={tagId} style={{...styles.tinyTag, background: tag.color}}>{tag.icon}</span> : null;
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                                <button onClick={() => removeFromSlot(slotKey)} style={styles.removeButton}>×</button>
+                              </div>
+                            ) : (
+                              <button onClick={() => setSelectedSlot(slotKey)} style={styles.emptySlot}>+ Add</button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'shopping' && (
+              <div>
+                <div style={styles.sectionHeader}>
+                  <h2 style={styles.sectionTitle}>Shopping List</h2>
+                  <span style={styles.itemCount}>{getShoppingList().length} items</span>
+                </div>
+                {getShoppingList().length === 0 ? (
+                  <div style={styles.emptyState}>
+                    <span style={styles.emptyIcon}>🛒</span>
+                    <h3 style={styles.emptyTitle}>Your list is empty</h3>
+                    <p style={styles.emptyText}>Add meals to your plan to generate a shopping list!</p>
+                  </div>
+                ) : (
+                  <div style={styles.shoppingList}>
+                    {getShoppingList().map(([ingredient, count], i) => (
+                      <div key={i} style={styles.shoppingItem}>
+                        <span style={styles.checkbox}>☐</span>
+                        <span style={styles.ingredientName}>{ingredient}</span>
+                        {count > 1 && <span style={styles.ingredientCount}>×{count}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'tags' && (
+              <div>
+                <div style={styles.sectionHeader}>
+                  <h2 style={styles.sectionTitle}>Meal Criteria</h2>
+                  <button onClick={() => setShowAddTag(true)} style={styles.addButton}>+ Add Custom</button>
+                </div>
+                <p style={styles.tagDescription}>Tag recipes with criteria like "Quick Meal" for busy weeknights or "Makes Leftovers" for batch cooking.</p>
+                <div style={styles.tagsSection}>
+                  <h3 style={styles.tagsSectionTitle}>Built-in Criteria</h3>
+                  <div style={styles.tagsGrid}>
+                    {DEFAULT_TAGS.map(tag => (
+                      <div key={tag.id} style={{...styles.tagCard, borderColor: tag.color}}>
+                        <div style={{...styles.tagIconLarge, background: tag.color}}>{tag.icon}</div>
+                        <div style={styles.tagInfo}>
+                          <span style={styles.tagName}>{tag.name}</span>
+                          <span style={styles.tagUsage}>{recipes.filter(r => (r.tags || []).includes(tag.id)).length} recipes</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                {customTags.length > 0 && (
+                  <div style={styles.tagsSection}>
+                    <h3 style={styles.tagsSectionTitle}>Your Custom Criteria</h3>
+                    <div style={styles.tagsGrid}>
+                      {customTags.map(tag => (
+                        <div key={tag.id} style={{...styles.tagCard, borderColor: tag.color}}>
+                          <div style={{...styles.tagIconLarge, background: tag.color}}>{tag.icon}</div>
+                          <div style={styles.tagInfo}>
+                            <span style={styles.tagName}>{tag.name}</span>
+                            <span style={styles.tagUsage}>{recipes.filter(r => (r.tags || []).includes(tag.id)).length} recipes</span>
+                          </div>
+                          <button onClick={() => handleDeleteTag(tag.id)} style={styles.deleteTagButton}>×</button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </main>
+
+          {/* View Recipe Modal */}
+          {viewingRecipe && (
+            <div style={styles.modalOverlay} onClick={() => setViewingRecipe(null)}>
+              <div style={styles.modal} onClick={e => e.stopPropagation()}>
+                <div style={styles.modalHeader}>
+                  <div>
+                    <span style={styles.viewCategory}>{viewingRecipe.category}</span>
+                    <h2 style={styles.viewTitle}>{viewingRecipe.name}</h2>
+                  </div>
+                  <button onClick={() => setViewingRecipe(null)} style={styles.closeButton}>×</button>
+                </div>
+                <div style={styles.viewContent}>
+                  <div style={styles.viewMeta}>
+                    {viewingRecipe.prepTime && <span style={styles.viewMetaItem}>⏱️ {viewingRecipe.prepTime}</span>}
+                    {viewingRecipe.servings && <span style={styles.viewMetaItem}>👥 {viewingRecipe.servings} servings</span>}
+                  </div>
+                  {viewingRecipe.tags && viewingRecipe.tags.length > 0 && (
+                    <div style={styles.viewTags}>
+                      {viewingRecipe.tags.map(tagId => {
+                        const tag = getTagById(tagId);
+                        return tag ? <span key={tagId} style={{...styles.viewTag, background: tag.color}}>{tag.icon} {tag.name}</span> : null;
+                      })}
+                    </div>
+                  )}
+                  <div style={styles.viewSection}>
+                    <h4 style={styles.viewSectionTitle}>Ingredients</h4>
+                    <ul style={styles.viewList}>
+                      {viewingRecipe.ingredients.map((ing, i) => <li key={i} style={styles.viewListItem}>{ing}</li>)}
+                    </ul>
+                  </div>
+                  {viewingRecipe.instructions.length > 0 && (
+                    <div style={styles.viewSection}>
+                      <h4 style={styles.viewSectionTitle}>Instructions</h4>
+                      <ol style={styles.viewInstructions}>
+                        {viewingRecipe.instructions.map((step, i) => <li key={i} style={styles.viewStep}>{step}</li>)}
+                      </ol>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Add Recipe Modal */}
+          {showAddRecipe && (
+            <div style={styles.modalOverlay} onClick={() => { setShowAddRecipe(false); setImportUrl(''); setImportError(''); }}>
+              <div style={styles.modal} onClick={e => e.stopPropagation()}>
+                <div style={styles.modalHeader}>
+                  <h2 style={styles.modalTitle}>Add New Recipe</h2>
+                  <button onClick={() => { setShowAddRecipe(false); setImportUrl(''); setImportError(''); }} style={styles.closeButton}>×</button>
+                </div>
+                <div style={styles.form}>
+                  {/* URL Import Section */}
+                  <div style={styles.importSection}>
+                    <label style={styles.label}>Import from Website</label>
+                    <div style={styles.importRow}>
+                      <input type="url" value={importUrl} onChange={e => setImportUrl(e.target.value)}
+                        style={styles.importInput} placeholder="Paste recipe URL here..." disabled={importing} />
+                      <button onClick={importRecipeFromUrl} disabled={importing || !importUrl.trim()} style={{
+                        ...styles.importButton, opacity: (importing || !importUrl.trim()) ? 0.6 : 1
+                      }}>
+                        {importing ? '⏳' : '📥'} {importing ? 'Importing...' : 'Import'}
+                      </button>
+                    </div>
+                    {importError && <p style={styles.importError}>{importError}</p>}
+                    <p style={styles.importHint}>Works with most recipe sites (AllRecipes, Food Network, BBC, etc.)</p>
+                  </div>
+                  
+                  <div style={styles.dividerRow}>
+                    <span style={styles.dividerLine}></span>
+                    <span style={styles.dividerText}>or enter manually</span>
+                    <span style={styles.dividerLine}></span>
+                  </div>
+
+                  <div style={styles.formRow}>
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>Recipe Name *</label>
+                      <input type="text" value={newRecipe.name} onChange={e => setNewRecipe({...newRecipe, name: e.target.value})}
+                        style={styles.input} placeholder="e.g., Grandma's Lasagna" />
+                    </div>
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>Category</label>
+                      <select value={newRecipe.category} onChange={e => setNewRecipe({...newRecipe, category: e.target.value})} style={styles.select}>
+                        <option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snack</option><option>Dessert</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div style={styles.formRow}>
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>Prep Time</label>
+                      <input type="text" value={newRecipe.prepTime} onChange={e => setNewRecipe({...newRecipe, prepTime: e.target.value})}
+                        style={styles.input} placeholder="e.g., 45 mins" />
+                    </div>
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>Servings</label>
+                      <input type="text" value={newRecipe.servings} onChange={e => setNewRecipe({...newRecipe, servings: e.target.value})}
+                        style={styles.input} placeholder="e.g., 4" />
+                    </div>
+                  </div>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>Meal Criteria</label>
+                    <div style={styles.tagSelector}>
+                      {allTags.map(tag => (
+                        <button key={tag.id} type="button" onClick={() => toggleRecipeTag(tag.id)}
+                          style={{ ...styles.tagSelectButton, background: (newRecipe.tags || []).includes(tag.id) ? tag.color : 'transparent',
+                            color: (newRecipe.tags || []).includes(tag.id) ? '#fff' : tag.color, borderColor: tag.color }}>
+                          {tag.icon} {tag.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>Ingredients (one per line)</label>
+                    <textarea value={newRecipe.ingredients} onChange={e => setNewRecipe({...newRecipe, ingredients: e.target.value})}
+                      style={styles.textarea} placeholder="2 cups flour&#10;1 tsp salt&#10;3 eggs" rows={5} />
+                  </div>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>Instructions (one step per line)</label>
+                    <textarea value={newRecipe.instructions} onChange={e => setNewRecipe({...newRecipe, instructions: e.target.value})}
+                      style={styles.textarea} placeholder="Preheat oven to 350°F&#10;Mix dry ingredients" rows={5} />
+                  </div>
+                  <button onClick={handleAddRecipe} style={styles.submitButton}>Save Recipe</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Edit Recipe Modal */}
+          {editingRecipe && (
+            <div style={styles.modalOverlay} onClick={() => setEditingRecipe(null)}>
+              <div style={styles.modal} onClick={e => e.stopPropagation()}>
+                <div style={styles.modalHeader}>
+                  <h2 style={styles.modalTitle}>Edit Recipe</h2>
+                  <button onClick={() => setEditingRecipe(null)} style={styles.closeButton}>×</button>
+                </div>
+                <div style={styles.form}>
+                  <div style={styles.formRow}>
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>Recipe Name *</label>
+                      <input type="text" value={editingRecipe.name} onChange={e => setEditingRecipe({...editingRecipe, name: e.target.value})} style={styles.input} />
+                    </div>
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>Category</label>
+                      <select value={editingRecipe.category} onChange={e => setEditingRecipe({...editingRecipe, category: e.target.value})} style={styles.select}>
+                        <option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snack</option><option>Dessert</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div style={styles.formRow}>
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>Prep Time</label>
+                      <input type="text" value={editingRecipe.prepTime} onChange={e => setEditingRecipe({...editingRecipe, prepTime: e.target.value})} style={styles.input} />
+                    </div>
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>Servings</label>
+                      <input type="text" value={editingRecipe.servings} onChange={e => setEditingRecipe({...editingRecipe, servings: e.target.value})} style={styles.input} />
+                    </div>
+                  </div>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>Meal Criteria</label>
+                    <div style={styles.tagSelector}>
+                      {allTags.map(tag => (
+                        <button key={tag.id} type="button" onClick={() => toggleEditRecipeTag(tag.id)}
+                          style={{ ...styles.tagSelectButton, background: (editingRecipe.tags || []).includes(tag.id) ? tag.color : 'transparent',
+                            color: (editingRecipe.tags || []).includes(tag.id) ? '#fff' : tag.color, borderColor: tag.color }}>
+                          {tag.icon} {tag.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>Ingredients (one per line)</label>
+                    <textarea value={editingRecipe.ingredients} onChange={e => setEditingRecipe({...editingRecipe, ingredients: e.target.value})} style={styles.textarea} rows={5} />
+                  </div>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>Instructions (one step per line)</label>
+                    <textarea value={editingRecipe.instructions} onChange={e => setEditingRecipe({...editingRecipe, instructions: e.target.value})} style={styles.textarea} rows={5} />
+                  </div>
+                  <button onClick={handleUpdateRecipe} style={styles.submitButton}>Update Recipe</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Add Tag Modal */}
+          {showAddTag && (
+            <div style={styles.modalOverlay} onClick={() => setShowAddTag(false)}>
+              <div style={{...styles.modal, maxWidth: 420}} onClick={e => e.stopPropagation()}>
+                <div style={styles.modalHeader}>
+                  <h2 style={styles.modalTitle}>Add Custom Criteria</h2>
+                  <button onClick={() => setShowAddTag(false)} style={styles.closeButton}>×</button>
+                </div>
+                <div style={styles.form}>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>Name *</label>
+                    <input type="text" value={newTag.name} onChange={e => setNewTag({...newTag, name: e.target.value})}
+                      style={styles.input} placeholder="e.g., Two-Night Meal" />
+                  </div>
+                  <div style={styles.formRow}>
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>Icon</label>
+                      <input type="text" value={newTag.icon} onChange={e => setNewTag({...newTag, icon: e.target.value})}
+                        style={{...styles.input, fontSize: 20, textAlign: 'center'}} placeholder="🏷️" />
+                    </div>
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>Color</label>
+                      <div style={styles.colorPicker}>
+                        {['#e67e22', '#3498db', '#9b59b6', '#e91e63', '#27ae60', '#8b4513', '#c0392b', '#16a085', '#34495e', '#f39c12'].map(color => (
+                          <button key={color} type="button" onClick={() => setNewTag({...newTag, color})}
+                            style={{ ...styles.colorOption, background: color, transform: newTag.color === color ? 'scale(1.2)' : 'scale(1)',
+                              boxShadow: newTag.color === color ? `0 0 0 3px ${color}40` : 'none' }} />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={styles.tagPreview}>
+                    <span style={styles.previewLabelText}>Preview:</span>
+                    <span style={{...styles.previewTag, background: newTag.color}}>{newTag.icon} {newTag.name || 'Custom Tag'}</span>
+                  </div>
+                  <button onClick={handleAddTag} style={styles.submitButton}>Create Criteria</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const styles = {
+      container: { minHeight: '100vh', background: 'linear-gradient(180deg, #faf8f5 0%, #f5f0e8 100%)', fontFamily: '"Source Sans 3", sans-serif', color: '#3d3529' },
+      loadingContainer: { minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(180deg, #faf8f5 0%, #f5f0e8 100%)' },
+      loadingSpinner: { width: 48, height: 48, border: '4px solid #e8e0d4', borderTopColor: '#b8860b', borderRadius: '50%', animation: 'spin 1s linear infinite' },
+      loadingText: { marginTop: 16, color: '#7a6f5d', fontSize: 16 },
+      header: { background: 'linear-gradient(135deg, #8b4513 0%, #a0522d 50%, #cd853f 100%)', padding: '32px 20px 40px', position: 'relative' },
+      headerContent: { maxWidth: 1200, margin: '0 auto' },
+      logoArea: { display: 'flex', alignItems: 'center', gap: 12 },
+      logoIcon: { fontSize: 32 },
+      title: { fontFamily: '"Playfair Display", Georgia, serif', fontSize: 32, fontWeight: 600, color: '#fff', margin: 0 },
+      subtitle: { color: 'rgba(255,255,255,0.85)', fontSize: 14, marginTop: 4, marginLeft: 44 },
+      nav: { display: 'flex', gap: 6, padding: '0 20px', maxWidth: 1200, margin: '-20px auto 0', position: 'relative', zIndex: 2, flexWrap: 'wrap' },
+      navButton: { display: 'flex', alignItems: 'center', gap: 6, padding: '12px 16px', background: '#fff', border: 'none', borderRadius: '10px 10px 0 0', cursor: 'pointer', fontSize: 14, fontWeight: 500, color: '#7a6f5d', fontFamily: '"Source Sans 3", sans-serif', transition: 'all 0.2s ease' },
+      navButtonActive: { background: '#faf8f5', color: '#8b4513' },
+      navIcon: { fontSize: 16 },
+      navLabel: { },
+      main: { maxWidth: 1200, margin: '0 auto', padding: '24px 20px 40px', animation: 'fadeIn 0.4s ease' },
+      sectionHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, flexWrap: 'wrap', gap: 12 },
+      sectionTitle: { fontFamily: '"Playfair Display", Georgia, serif', fontSize: 26, fontWeight: 600, color: '#3d3529', margin: 0 },
+      addButton: { padding: '10px 20px', background: 'linear-gradient(135deg, #8b4513 0%, #a0522d 100%)', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 14, fontWeight: 500, fontFamily: '"Source Sans 3", sans-serif' },
+      clearButton: { padding: '8px 16px', background: 'transparent', color: '#a0522d', border: '2px solid #d4c4a8', borderRadius: 8, cursor: 'pointer', fontSize: 13, fontWeight: 500, fontFamily: '"Source Sans 3", sans-serif' },
+      filterBar: { display: 'flex', gap: 12, marginBottom: 16, flexWrap: 'wrap' },
+      searchBox: { flex: 1, minWidth: 200, position: 'relative', display: 'flex', alignItems: 'center' },
+      searchIcon: { position: 'absolute', left: 12, fontSize: 14 },
+      searchInput: { width: '100%', padding: '10px 36px 10px 38px', border: '2px solid #ebe5db', borderRadius: 8, fontSize: 14, fontFamily: '"Source Sans 3", sans-serif', color: '#3d3529', background: '#fff', outline: 'none' },
+      clearSearch: { position: 'absolute', right: 10, background: 'none', border: 'none', fontSize: 18, color: '#7a6f5d', cursor: 'pointer', padding: 0 },
+      filterSelect: { padding: '10px 14px', border: '2px solid #ebe5db', borderRadius: 8, fontSize: 14, fontFamily: '"Source Sans 3", sans-serif', color: '#3d3529', background: '#fff', cursor: 'pointer', outline: 'none' },
+      tagFilterSection: { marginBottom: 16 },
+      tagFilterLabel: { fontSize: 12, fontWeight: 600, color: '#7a6f5d', marginBottom: 8, display: 'block' },
+      tagPills: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
+      tagPill: { padding: '6px 12px', borderRadius: 16, border: '2px solid', cursor: 'pointer', fontSize: 12, fontWeight: 500, fontFamily: '"Source Sans 3", sans-serif', display: 'flex', alignItems: 'center', gap: 4, transition: 'all 0.2s ease' },
+      smallTagPill: { padding: '5px 10px', borderRadius: 14, border: '2px solid', cursor: 'pointer', fontSize: 11, fontWeight: 500, fontFamily: '"Source Sans 3", sans-serif', display: 'flex', alignItems: 'center', gap: 3, transition: 'all 0.2s ease' },
+      clearFilters: { background: 'none', border: 'none', color: '#a0522d', fontSize: 12, cursor: 'pointer', fontFamily: '"Source Sans 3", sans-serif', textDecoration: 'underline', padding: 0 },
+      resultsInfo: { fontSize: 13, color: '#7a6f5d', marginBottom: 16 },
+      emptyState: { textAlign: 'center', padding: '48px 20px', background: '#fff', borderRadius: 12, border: '2px dashed #d4c4a8' },
+      emptyIcon: { fontSize: 40, display: 'block', marginBottom: 12 },
+      emptyTitle: { fontFamily: '"Playfair Display", Georgia, serif', fontSize: 20, color: '#3d3529', margin: '0 0 6px' },
+      emptyText: { color: '#7a6f5d', fontSize: 14, margin: 0 },
+      recipeGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 16 },
+      recipeCard: { background: '#fff', borderRadius: 10, padding: 16, boxShadow: '0 2px 8px rgba(139,69,19,0.08)', border: '1px solid #ebe5db', cursor: 'pointer' },
+      recipeCardHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 },
+      categoryBadge: { display: 'inline-block', padding: '3px 10px', background: '#f5f0e8', borderRadius: 16, fontSize: 11, fontWeight: 600, color: '#8b4513', textTransform: 'uppercase' },
+      recipeActions: { display: 'flex', gap: 2 },
+      iconButton: { background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, padding: 4 },
+      recipeName: { fontFamily: '"Playfair Display", Georgia, serif', fontSize: 18, fontWeight: 600, color: '#3d3529', margin: '0 0 8px', lineHeight: 1.3 },
+      recipeMeta: { display: 'flex', gap: 12, marginBottom: 8 },
+      metaItem: { fontSize: 12, color: '#7a6f5d' },
+      recipeTagsPreview: { display: 'flex', gap: 4, marginBottom: 10, alignItems: 'center' },
+      miniTag: { width: 22, height: 22, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11 },
+      moreTagsCount: { fontSize: 10, color: '#7a6f5d', marginLeft: 2 },
+      recipePreview: { paddingTop: 12, borderTop: '1px solid #ebe5db' },
+      previewLabel: { fontSize: 11, color: '#8b4513', textTransform: 'uppercase' },
+      ingredientPreview: { margin: '6px 0 0', paddingLeft: 16, fontSize: 13, color: '#5a5145', lineHeight: 1.5 },
+      moreItems: { color: '#a0522d', fontStyle: 'italic' },
+      weekGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10 },
+      dayColumn: { background: '#fff', borderRadius: 10, padding: 12, boxShadow: '0 2px 6px rgba(139,69,19,0.06)', border: '1px solid #ebe5db' },
+      dayHeader: { fontFamily: '"Playfair Display", Georgia, serif', fontSize: 14, fontWeight: 600, color: '#8b4513', margin: '0 0 12px', textAlign: 'center', paddingBottom: 8, borderBottom: '2px solid #f5f0e8' },
+      mealSlot: { marginBottom: 10 },
+      mealLabel: { display: 'block', fontSize: 10, fontWeight: 600, color: '#7a6f5d', textTransform: 'uppercase', marginBottom: 4 },
+      assignedMeal: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', padding: '8px 10px', background: '#f5f0e8', borderRadius: 6, border: '1px solid #d4c4a8', gap: 6 },
+      assignedContent: { flex: 1, minWidth: 0 },
+      assignedName: { fontSize: 12, fontWeight: 500, color: '#3d3529', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      assignedTags: { display: 'flex', gap: 2, marginTop: 3 },
+      tinyTag: { width: 16, height: 16, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9 },
+      removeButton: { background: 'none', border: 'none', color: '#a0522d', fontSize: 16, cursor: 'pointer', padding: 0, lineHeight: 1 },
+      emptySlot: { width: '100%', padding: '8px 10px', background: 'transparent', border: '2px dashed #d4c4a8', borderRadius: 6, color: '#a0522d', fontSize: 12, cursor: 'pointer', fontFamily: '"Source Sans 3", sans-serif' },
+      slotSelector: { background: '#fff', borderRadius: 10, padding: 16, marginBottom: 20, boxShadow: '0 4px 16px rgba(139,69,19,0.12)', border: '2px solid #8b4513' },
+      selectorHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+      selectorTitle: { fontFamily: '"Playfair Display", Georgia, serif', fontSize: 16, color: '#3d3529', margin: 0 },
+      slotTagFilter: { marginBottom: 12, paddingBottom: 12, borderBottom: '1px solid #ebe5db' },
+      slotTagLabel: { fontSize: 11, fontWeight: 600, color: '#7a6f5d', marginBottom: 6, display: 'block' },
+      slotTagPills: { display: 'flex', flexWrap: 'wrap', gap: 4 },
+      selectorGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 8 },
+      selectorItem: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', padding: '10px 12px', background: '#faf8f5', border: '1px solid #ebe5db', borderRadius: 6, cursor: 'pointer', fontFamily: '"Source Sans 3", sans-serif', textAlign: 'left' },
+      selectorCategory: { fontSize: 10, fontWeight: 600, color: '#a0522d', textTransform: 'uppercase' },
+      selectorName: { fontSize: 13, fontWeight: 500, color: '#3d3529', marginTop: 2 },
+      selectorTags: { display: 'flex', gap: 2, marginTop: 4 },
+      noRecipes: { color: '#7a6f5d', fontSize: 13, fontStyle: 'italic', gridColumn: '1 / -1' },
+      shoppingList: { background: '#fff', borderRadius: 10, padding: 20, boxShadow: '0 2px 8px rgba(139,69,19,0.08)', border: '1px solid #ebe5db' },
+      shoppingItem: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: '1px solid #f5f0e8' },
+      checkbox: { fontSize: 18, color: '#d4c4a8' },
+      ingredientName: { flex: 1, fontSize: 14, color: '#3d3529', textTransform: 'capitalize' },
+      ingredientCount: { fontSize: 12, fontWeight: 600, color: '#8b4513', background: '#f5f0e8', padding: '3px 8px', borderRadius: 10 },
+      itemCount: { fontSize: 13, color: '#7a6f5d' },
+      tagDescription: { color: '#7a6f5d', fontSize: 14, lineHeight: 1.5, marginBottom: 24 },
+      tagsSection: { marginBottom: 24 },
+      tagsSectionTitle: { fontFamily: '"Playfair Display", Georgia, serif', fontSize: 16, fontWeight: 600, color: '#5a5145', margin: '0 0 12px' },
+      tagsGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 10 },
+      tagCard: { display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px', background: '#fff', borderRadius: 8, border: '2px solid', position: 'relative' },
+      tagIconLarge: { width: 36, height: 36, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 },
+      tagInfo: { flex: 1 },
+      tagName: { fontWeight: 600, fontSize: 14, color: '#3d3529', display: 'block' },
+      tagUsage: { fontSize: 11, color: '#7a6f5d' },
+      deleteTagButton: { position: 'absolute', top: 6, right: 6, background: 'none', border: 'none', fontSize: 16, color: '#c0392b', cursor: 'pointer', padding: 0, opacity: 0.6 },
+      modalOverlay: { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(61, 53, 41, 0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 },
+      modal: { background: '#faf8f5', borderRadius: 12, width: '100%', maxWidth: 520, maxHeight: '90vh', overflow: 'auto' },
+      modalHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '16px 20px', borderBottom: '1px solid #ebe5db', background: '#fff', borderRadius: '12px 12px 0 0' },
+      modalTitle: { fontFamily: '"Playfair Display", Georgia, serif', fontSize: 20, fontWeight: 600, color: '#3d3529', margin: 0 },
+      closeButton: { background: 'none', border: 'none', fontSize: 24, color: '#7a6f5d', cursor: 'pointer', lineHeight: 1, padding: 0 },
+      form: { padding: 20 },
+      formRow: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 },
+      formGroup: { marginBottom: 12 },
+      label: { display: 'block', fontSize: 12, fontWeight: 600, color: '#5a5145', marginBottom: 4, textTransform: 'uppercase' },
+      input: { width: '100%', padding: '10px 12px', border: '2px solid #ebe5db', borderRadius: 6, fontSize: 14, fontFamily: '"Source Sans 3", sans-serif', color: '#3d3529', background: '#fff', outline: 'none' },
+      select: { width: '100%', padding: '10px 12px', border: '2px solid #ebe5db', borderRadius: 6, fontSize: 14, fontFamily: '"Source Sans 3", sans-serif', color: '#3d3529', background: '#fff', cursor: 'pointer', outline: 'none' },
+      textarea: { width: '100%', padding: '10px 12px', border: '2px solid #ebe5db', borderRadius: 6, fontSize: 14, fontFamily: '"Source Sans 3", sans-serif', color: '#3d3529', background: '#fff', resize: 'vertical', outline: 'none', lineHeight: 1.4 },
+      tagSelector: { display: 'flex', flexWrap: 'wrap', gap: 6 },
+      tagSelectButton: { padding: '6px 12px', borderRadius: 16, border: '2px solid', cursor: 'pointer', fontSize: 12, fontWeight: 500, fontFamily: '"Source Sans 3", sans-serif', display: 'flex', alignItems: 'center', gap: 4, transition: 'all 0.2s ease' },
+      importSection: { marginBottom: 16, padding: 16, background: '#fff', borderRadius: 8, border: '2px solid #d4c4a8' },
+      importRow: { display: 'flex', gap: 8 },
+      importInput: { flex: 1, padding: '10px 12px', border: '2px solid #ebe5db', borderRadius: 6, fontSize: 14, fontFamily: '"Source Sans 3", sans-serif', color: '#3d3529', background: '#faf8f5', outline: 'none' },
+      importButton: { padding: '10px 16px', background: 'linear-gradient(135deg, #27ae60 0%, #2ecc71 100%)', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 13, fontWeight: 600, fontFamily: '"Source Sans 3", sans-serif', display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' },
+      importError: { color: '#c0392b', fontSize: 12, marginTop: 8, marginBottom: 0 },
+      importHint: { color: '#7a6f5d', fontSize: 11, marginTop: 8, marginBottom: 0 },
+      dividerRow: { display: 'flex', alignItems: 'center', gap: 12, margin: '8px 0 16px' },
+      dividerLine: { flex: 1, height: 1, background: '#ebe5db' },
+      dividerText: { fontSize: 12, color: '#7a6f5d', textTransform: 'uppercase' },
+      colorPicker: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+      colorOption: { width: 24, height: 24, borderRadius: '50%', border: 'none', cursor: 'pointer', transition: 'transform 0.2s ease' },
+      tagPreview: { display: 'flex', alignItems: 'center', gap: 10, padding: '12px', background: '#fff', borderRadius: 6, marginBottom: 12, border: '1px solid #ebe5db' },
+      previewLabelText: { fontSize: 12, color: '#7a6f5d' },
+      previewTag: { padding: '6px 12px', borderRadius: 16, color: '#fff', fontSize: 13, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 4 },
+      submitButton: { width: '100%', padding: '12px 20px', background: 'linear-gradient(135deg, #8b4513 0%, #a0522d 100%)', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 15, fontWeight: 600, fontFamily: '"Source Sans 3", sans-serif', marginTop: 4 },
+      viewCategory: { display: 'inline-block', padding: '3px 10px', background: '#f5f0e8', borderRadius: 16, fontSize: 10, fontWeight: 600, color: '#8b4513', textTransform: 'uppercase', marginBottom: 6 },
+      viewTitle: { fontFamily: '"Playfair Display", Georgia, serif', fontSize: 22, fontWeight: 600, color: '#3d3529', margin: 0 },
+      viewContent: { padding: 20 },
+      viewMeta: { display: 'flex', gap: 16, marginBottom: 12 },
+      viewMetaItem: { fontSize: 13, color: '#7a6f5d' },
+      viewTags: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 20 },
+      viewTag: { padding: '5px 12px', borderRadius: 16, color: '#fff', fontSize: 12, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 4 },
+      viewSection: { marginBottom: 20 },
+      viewSectionTitle: { fontFamily: '"Playfair Display", Georgia, serif', fontSize: 15, fontWeight: 600, color: '#8b4513', margin: '0 0 10px', paddingBottom: 6, borderBottom: '2px solid #f5f0e8' },
+      viewList: { margin: 0, paddingLeft: 18, color: '#3d3529', lineHeight: 1.7 },
+      viewListItem: { marginBottom: 3 },
+      viewInstructions: { margin: 0, paddingLeft: 20, color: '#3d3529', lineHeight: 1.7 },
+      viewStep: { marginBottom: 10, paddingLeft: 6 },
+    };
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<RecipePlanner />);
+  </script>
+</body>
+</html>
